@@ -43,5 +43,5 @@ export const GRAPHICS = {
 };
 
 // 荷物の名前と絵の対応
-const CARGO = { 木箱: 'crate', 木の板: 'plank', 麦袋: 'sack', 壺: 'jar', 石: 'stone', 鉄: 'iron', 鉄箱: 'iron', 鉄の棒: 'iron', 鉛: 'lead', 金: 'gold', 金塊: 'gold', 大きな金塊: 'gold', 金の棒: 'gold' };
+const CARGO = { 木箱: 'crate', 木の板: 'plank', 麦袋: 'sack', 壺: 'jar', 石: 'stone', 鉄: 'iron', 鉄箱: 'iron', 鉄の棒: 'iron', 鉄の板: 'iron', 鉛: 'lead', 金: 'gold', 金塊: 'gold', 大きな金塊: 'gold', 大金塊: 'gold', 金の棒: 'gold' };
 export const cargoArt = name => GRAPHICS[`cargo-${CARGO[name] ?? 'crate'}`];

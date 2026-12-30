@@ -15,13 +15,14 @@ const NOTE = { 96: 'ド', 93: 'ラ', 91: 'ソ', 88: 'ミ', 86: 'レ', 84: 'ド',
 const noteName = d => (onScale(d) ? NOTE[Math.round(midiOf(d.toNumber()))] : '外れ');
 const HOME = 84;   // エウレカで帰着する「ド」。上下は実機で決める（要件7.2）
 
-// ctx：app.js から渡す道具（show, topbar, wire, audio, run, book, ngText, enter, finish, pick, stopRun, wait, alive, muted）
+// ctx：app.js から渡す道具（show, topbar, wire, audio, run, book, ngText, wait, token, alive, muted, play, onNg, onClear）
 export function melodyStage(n, base, route, ctx) {
   const { audio: au } = ctx;
-  const R = ctx.run();
+  const R = ctx.run(), pos = R ? R.position + 1 : 0;
   // 組み立て中の手がかり：フリー（選択プレイ含む）は重さ・深さ・音、ノーマルは重さだけ、エキスパートは伏せる。練習はいつもフリー
   const level = base.tutorial ? 'free' : R?.level.id ?? 'free';
-  const S = { items: route.items.map(x => [...x]), placed: [], sel: null, phase: 'prep', seg: 0, played: [], log: [], sign: null, fx: null, said: '', gate: null, hit: null };
+  const S = { items: route.items.map(x => [...x]), placed: [], sel: null, phase: 'prep', seg: 0, played: [], log: [], sign: null, fx: null, said: '', gate: null, hit: null,
+    loadout: [], prev: null, off: null, fast: false };   // loadout：出航したときの積み方、prev：前回の結果の線、off：お題から外れた海路
   const items0 = route.items.length;
   const showLive = () => level === 'free' || S.phase !== 'prep';
   const showWeight = () => showLive() || level === 'normal';
@@ -32,6 +33,13 @@ export function melodyStage(n, base, route, ctx) {
   const $ = s => c.querySelector(s);
   const id0 = ctx.token();
   const alive = () => ctx.alive(id0) && c.isConnected;
+  // 航海を途中でやめたとき、続きの処理を止めるための番号
+  let voyage = 0;
+  const on = v => alive() && v === voyage;
+  // 早送り：待ち時間と動きを3倍の速さにする。お題どおりに通し終えた最後の演奏だけは、いつもの速さで聴かせる
+  const FAST = 3, rate = () => (S.fast && !S.showing ? FAST : 1);
+  const pause = ms => ctx.wait(ms / rate());
+  const speedUp = () => c.getAnimations?.({ subtree: true }).forEach(a => { a.playbackRate = rate(); });
   const say = (h, who = 'アルキメデス') => { S.said = who ? `<span class="who">${who}</span>${h}` : h; const e = $('#say'); if (e) e.innerHTML = S.said; };
 
   function tutorialHint() {
@@ -185,7 +193,9 @@ export function melodyStage(n, base, route, ctx) {
       if (cd?.k === 'bridge') g += `<path d="M${xa} ${T}H${xa + step}V${y(cd.d)}H${xa}Z" fill="url(#map-timber)" opacity=".85"/>
           <path d="M${xa} ${y(cd.d)}H${xa + step}" stroke="#5f3b1c" stroke-width="3"/>
           <g font-size="9.5" font-weight="700" text-anchor="middle" fill="#fffaf0" stroke="#5f3b1c" stroke-width="2.6" paint-order="stroke"><text x="${xc}" y="${Math.max(y(cd.d) - 36, T + 12)}">荷${rowsUnderBridge(cd.d)}段まで</text><text x="${xc}" y="${Math.max(y(cd.d) - 24, T + 24)}">橋${cd.d}以上</text></g>`;
-      const r = S.played[i];
+      const r = S.played[i], old = S.phase === 'prep' ? S.prev?.[i] : null;
+      // 前回の結果の線を、組み立て中に薄く残す
+      if (old) g += `<g opacity=".45" class="prev-depth">${i && S.prev[i - 1] ? `<path d="M${xa - 6} ${y(S.prev[i - 1].d)}L${xa + 6} ${y(old.d)}" fill="none" stroke="${old.ok ? '#2e7d5b' : '#bd3424'}" stroke-width="2" stroke-dasharray="3 2"/>` : ''}<path d="M${xa + 6} ${y(old.d)}H${xa + step - 6}" stroke="${old.ok ? '#2e7d5b' : '#bd3424'}" stroke-width="4" stroke-linecap="round"/></g>`;
       if (r) {
         const color = r.ok ? '#2e7d5b' : '#bd3424', ry = y(r.d);
         if (i && S.played[i - 1]) g += `<path d="M${xa - 6} ${y(S.played[i - 1].d)}L${xa + 6} ${ry}" fill="none" stroke="${color}" stroke-width="2" stroke-dasharray="3 2"/>`;
@@ -222,15 +232,15 @@ export function melodyStage(n, base, route, ctx) {
     const d = depth(), live = showLive(), prep = S.phase === 'prep';
     const chips = S.items.map((it, i) => (S.placed.some(p => p.id === i) || i >= items0) ? ''
       : `<button class="chip ${S.sel === i ? 'on' : ''}" data-i="${i}" ${prep ? '' : 'disabled'}><img src="${cargoArt(it[1])}" alt=""><span>${it[1]}<b>${it[0]}</b><small>${it[2]}×${it[3]}マス</small></span></button>`).join('');
-    const sub = R ? `<small class="sub">${R.position + 1}/${R.stageCount}面　<span id="ng">${ctx.ngText()}</span></small>` : '';
-    c.innerHTML = `${ctx.topbar(`${base.name}${sub}`, { pick: R ? null : S.phase === 'prep' || ended?.act === restart })}
+    const sub = R ? `<small class="sub">${pos}/${R.stageCount}面　<span id="ng">${ctx.ngText()}</span></small>` : '';
+    c.innerHTML = `${ctx.topbar(`${base.name}${sub}`, { pick: R || ctx.play().daily ? null : prep || !!ended })}
       <div class="melody-plan">
       <section class="frame chartf" aria-label="航海図">${chartSvg()}</section>
       <section class="stat mstat" aria-label="船の手がかり"><div>船全体の重さ<strong>${showWeight() ? weightOf(S.items, S.placed, route) : '？'}</strong></div><div>沈む深さ<strong>${live ? (d.gt(HULL) ? '沈没' : depthLabel(d.toNumber())) : '？'}</strong></div><div>音<strong>${live && !d.gt(HULL) ? noteName(d) : '？'}</strong></div></section>
       <div class="say" id="say" role="status" aria-live="polite">${S.said}</div>
       </div><div class="melody-work">
       <section class="mid${prep ? '' : ' sailing'}" aria-label="船と荷の棚"><div class="frame vessel">${shipSvg()}<span class="tag-key">荷札：上が順番／下が重さ</span></div>${prep ? `<div class="mshelf" aria-label="荷を選ぶ"><img class="shelf-board" src="${GRAPHICS['cargo-board']}" alt="" aria-hidden="true" draggable="false">${chips || '<p class="empty">荷をすべて<br>積みました</p>'}</div>` : ''}</section>
-      <div class="row3"><button class="btn sub" id="listen">お題を聴く</button><button class="btn sub" id="undo" ${prep && S.placed.length ? '' : 'disabled'}>ひとつ戻す</button><button class="btn" id="go" ${ended || prep ? '' : 'disabled'}>${ended ? ended.label : prep ? '出航' : '航海中'}</button></div></div>`;
+      <div class="row3"><button class="btn sub" id="listen">お題を聴く</button>${ended?.alt ? `<button class="btn sub" id="alt">${ended.alt.label}</button>` : prep || ended ? `<button class="btn sub" id="undo" ${prep && S.placed.length ? '' : 'disabled'}>ひとつ戻す</button>` : `<button class="btn sub" id="fast" aria-pressed="${S.fast}">${S.fast ? 'ふつうの速さ' : '早送り'}</button>`}<button class="btn" id="go" ${ended || prep || S.off != null ? '' : 'disabled'}>${ended ? ended.label : prep ? '出航' : S.off != null ? '積み直す' : '航海中'}</button></div></div>`;
     ctx.wire(c); bind(); playFx();
   }
   function bind() {
@@ -246,13 +256,16 @@ export function melodyStage(n, base, route, ctx) {
       svg.onpointercancel = () => { down = false; gh().innerHTML = ''; };
       svg.onpointerleave = e => { if (e.pointerType === 'mouse' && !down) gh().innerHTML = ''; };
     }
-    $('#undo').onclick = undo;
-    $('#listen').onclick = () => { if (ctx.muted()) { say('音なしなら、航海図の♪の高さを見て進めばよい。'); return; } play(route.target.map(h => h / 2), false); };
-    $('#go').onclick = () => (ended ? ended.act() : S.phase === 'prep' ? depart() : null);
+    const tapOn = (q, f) => { const e = $(q); if (e) e.onclick = f; };
+    tapOn('#undo', undo); tapOn('#alt', () => ended?.alt?.act());
+    tapOn('#fast', e => { S.fast = !S.fast; e.currentTarget.textContent = S.fast ? 'ふつうの速さ' : '早送り'; e.currentTarget.setAttribute('aria-pressed', S.fast); speedUp(); });
+    $('#listen').onclick = () => { if (!ended && S.phase !== 'prep') return; if (ctx.muted()) { say('音なしなら、航海図の♪の高さを見て進めばよい。'); return; } play(route.target.map(h => h / 2), false); };
+    $('#go').onclick = () => (ended ? ended.act() : S.phase === 'prep' ? depart() : S.off != null ? giveUp() : null);
   }
 
   // ---- 動き：荷が落ちる、持ち上がる、船が沈む・浮く ----
-  function playFx() {
+  function playFx() { runFx(); speedUp(); }
+  function runFx() {
     if (S.quayOut) {
       $('#quay')?.animate([{ transform: 'translate(0px,0px)' }, { transform: 'translate(-420px,0px)' }], { duration: 1500, easing: 'ease-in', fill: 'forwards' });
       S.quayOut = false; S.portOut = null;
@@ -274,11 +287,12 @@ export function melodyStage(n, base, route, ctx) {
   }
   function placeWithFx(p, fall = 90) {
     const before = bottomY(); S.placed.push(p); S.fx = { drop: S.placed.length - 1, fall, shift: before - bottomY() };
-    setTimeout(() => alive() && au.land(S.items[p.id][0]), 360);
+    setTimeout(() => alive() && au.land(S.items[p.id][0]), 360 / rate());
   }
-  async function liftLast() {
+  async function liftLast(v = voyage) {
     const el = $(`[data-n="${S.placed.length - 1}"]`);
-    if (el) await el.animate([{ transform: 'translate(0px,0px)', opacity: 1 }, { transform: 'translate(0px,-70px)', opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' }).finished;
+    if (el) { const a = el.animate([{ transform: 'translate(0px,0px)', opacity: 1 }, { transform: 'translate(0px,-70px)', opacity: 0 }], { duration: 380, easing: 'ease-in', fill: 'forwards' }); speedUp(); await a.finished.catch(() => {}); }
+    if (!on(v) || !S.placed.length) return null;   // 途中で港へ戻ったときは、戻した荷に触らない
     const before = bottomY(), last = S.placed.pop(); S.fx = { shift: before - bottomY() };
     return last;
   }
@@ -310,94 +324,104 @@ export function melodyStage(n, base, route, ctx) {
     if (!S.placed.length) { say('荷を積んでから出航するのだ。'); return; }
     au.unlock();
     const before = bottomY();
+    const v = ++voyage;
+    S.loadout = S.placed.map(p => ({ ...p })); S.prev = null; S.off = null; S.showing = false;
     S.phase = 'sail'; S.seg = 0; S.log = [];
     S.fx = { shift: before - bottomY() };  // 伏せていた深さまで、船が沈んで見える
-    draw(); await ctx.wait(450);
-    await sailSegment();
+    draw(); await pause(450); if (!on(v)) return;
+    await sailSegment(v);
   }
   const FAULT = {
     sink: () => '重すぎて、船が沈んでしまった。',
     shoal: i => `沈みすぎて、${i + 1}番目の海路の浅瀬につかえたな。`,
     bridge: i => `${i + 1}番目の海路で、橋に当たったな。深さと、荷の山の高さを見直してごらん。`
   };
-  async function sailSegment() {
-    if (!alive()) return;
+  async function sailSegment(v) {
+    if (!on(v)) return;
     const d = depth(), i = S.seg, fault = segmentFault(route, i, d, stackRows(S.placed, S.items));
     // 関門のある海路では、船の右に関門を出してから進む
     S.gate = route.cond?.[i] ? i : null;
     if (fault === 'shoal' || fault === 'bridge') {
       // 関門が近づいてきて、船の前でぶつかる
-      S.fx = { gateHit: 900, bridge: fault === 'bridge' }; draw(); await ctx.wait(900); if (!alive()) return;
+      S.fx = { gateHit: 900, bridge: fault === 'bridge' }; draw(); await pause(900); if (!on(v)) return;
       S.hit = fault; S.fx = { bump: true };
     }
     if (fault) return lose(FAULT[fault](i), fault === 'sink');
-    S.log.push(d); ring(d); say(S.docked ? `港${S.port}が終着。荷をすべて下ろした。空の船は深さ${depthLabel(d.toNumber())}、「${noteName(d)}」。` : `${i + 1}番目の海路。深さ${d.toNumber()}、「${noteName(d)}」。`, '航海の記録');
+    S.log.push(d); ring(d);
+    if (S.off == null && !matchesTarget(route, i, d)) S.off = i;
+    say((S.docked ? `港${S.port}が終着。荷をすべて下ろした。空の船は深さ${depthLabel(d.toNumber())}、「${noteName(d)}」。` : `${i + 1}番目の海路。深さ${d.toNumber()}、「${noteName(d)}」。`) + (S.off === i ? '<br><b>お題と違う音です。「積み直す」で港に戻れます。</b>' : ''), '航海の記録');
     if (S.gate != null) {
       // 関門が右から左へ流れ、船がその上（浅瀬）や下（橋）を通り抜ける
-      S.fx = { gatePass: 1700 }; draw(); await ctx.wait(1700); if (!alive()) return;
+      S.fx = { gatePass: 1700 }; draw(); await pause(1700); if (!on(v)) return;
       S.gate = null; draw();
-    } else { draw(); await ctx.wait(800); if (!alive()) return; }
-    if (i >= route.ports.length) return arrive();
+    } else { draw(); await pause(800); if (!on(v)) return; }
+    if (i >= route.ports.length) return arrive(v);
     const port = route.ports[i]; S.seg = i + 1;
     S.port = i + 1; S.fx = { quay: true };   // 港に寄る間は岸壁を見せる
     if (port.k === 'down') {
       if (!S.placed.length) return lose('下ろす荷がなかったな。');
       const k = S.placed.length, it = S.items[S.placed[k - 1].id];
       say(`港に着きました。荷札${k}の${it[1]}（${it[0]}）を下ろします。`, '航海の記録');
-      S.sign = '荷下ろし中'; draw(); au.wood(); await ctx.wait(600); if (!alive()) return;
-      await liftLast(); draw(); await ctx.wait(500); S.sign = null;
+      S.sign = '荷下ろし中'; draw(); au.wood(); await pause(600); if (!on(v)) return;
+      await liftLast(v); if (!on(v)) return; draw(); await pause(500); if (!on(v)) return; S.sign = null;
       // 最後の港は終着：荷を下ろし終えたら、そこに泊まったまま最後の音（空荷）を鳴らす。それ以外は出航して岸壁を隠す
       if (i < route.ports.length - 1) S.port = null; else { S.docked = true; draw(); }
-      return sailSegment();
+      return sailSegment(v);
     }
     // 積む港：荷は空いている中で一番低い位置へ自動で置く。上から落ちてきて、船が沈む
     S.items.push([...port.item]); const p = autoDrop(S.placed, S.items, S.items.length - 1);
     say(`港に着きました。${port.item[1]}（${port.item[0]}）を積み込みます。${base.tutorial ? '港で積んだ荷は、次の港で最初に下ります。' : ''}`, '航海の記録');
-    S.sign = '積載中'; draw(); au.clack(); await ctx.wait(800); if (!alive()) return;
+    S.sign = '積載中'; draw(); au.clack(); await pause(800); if (!on(v)) return;
     if (!p) return lose('積む場所がなかったな。');
-    placeWithFx(p, 130); draw(); await ctx.wait(1200); S.sign = null; S.port = null;
-    return sailSegment();
+    placeWithFx(p, 130); draw(); await pause(1200); if (!on(v)) return; S.sign = null; S.port = null;
+    return sailSegment(v);
   }
 
   // 最後の荷下ろしの後、航海図の上を船が進み、通しで聴かせる
-  async function arrive() {
+  // 音が外れた後、最後まで見ずに港へ戻る。1回の失敗に数える（最後まで見ても同じ1回）
+  function giveUp() { lose(`${S.off + 1}番目の海路で、メロディがお題と違ったな。`); }
+
+  async function arrive(v) {
     if (S.placed.length) return lose('荷が残っているな。荷は全部下ろすのだ。');
-    S.phase = 'replay'; S.gate = null; say('通しで聴きます。', '航海の記録'); draw(); await ctx.wait(500);
+    S.phase = 'replay'; S.gate = null; say('通しで聴きます。', '航海の記録'); draw(); await pause(500); if (!on(v)) return;
     // お題どおりなら、通しで聴くときに和音の伴奏を付ける（クリア時のメロディ）
-    const oks = S.log.map((d, i) => matchesTarget(route, i, d)), all = oks.every(Boolean);
+    const oks = S.log.map((d, i) => matchesTarget(route, i, d)), all = oks.every(Boolean); S.showing = all;
     const acc = all ? accompaniment(S.log.map(d => midiOf(d.toNumber()))) : [];
     for (let i = 0; i < S.log.length; i++) {
-      if (!alive()) return;
+      if (!on(v)) return;
       const d = S.log[i], ok = oks[i];
       S.seg = i; S.played[i] = { ok, name: noteName(d), d: d.toNumber() }; draw();
       au.depthBell(d.toNumber(), 0.2, 0.7); if (all) au.chord(CHORDS[acc[i]]);
-      await ctx.wait(520);
+      await pause(520);
     }
     S.seg = S.log.length;
     if (!all) return lose(`港は回れたが、メロディがお題と違うな（赤い線）。${base.tutorial ? '積む順を逆にしてごらん。' : ''}`);
-    au.bell(HOME, 0.22, 1.6); au.chord(CHORDS.I, 0.05, 1.6); await ctx.wait(900); if (!alive()) return;
+    au.bell(HOME, 0.22, 1.6); au.chord(CHORDS.I, 0.05, 1.6); await pause(900); if (!on(v)) return;
     au.jingle(); S.phase = 'end';
-    say(`<span class="eu">エウレカ！</span> ${base.winner}`);
-    if (R) {
-      const r = R.record('clear'); ctx.book.recordBest(R.bestKey, R.cleared);
-      ended = { label: r === 'complete' ? '結果へ' : '次の面へ', act: () => { au.wood(); ctx.outro(base.outro, () => (r === 'complete' ? ctx.finish() : ctx.enter(R.position))); } };
-    } else ended = { label: '面を選ぶ', act: () => { au.wood(); ctx.outro(base.outro, ctx.pick); } };
+    ended = ctx.onClear({ target: route.target });
+    say(`<span class="eu">エウレカ！</span> ${ended.badge}${base.winner}`);
     draw();
     const f = $('.chartf'); f.style.position = 'relative'; f.insertAdjacentHTML('beforeend', '<div class="stamp">エウレカ！</div>');
   }
 
   function lose(msg, sunk = false) {
-    S.phase = 'end'; S.sign = null; S.port = null; S.portOut = null; S.quayOut = false; S.docked = false;
+    voyage++;
+    // 途中で終わったときも、通った所までの線を見せる
+    if (S.phase !== 'replay' || S.played.length < S.log.length) S.played = S.log.map((d, i) => ({ ok: matchesTarget(route, i, d), name: noteName(d), d: d.toNumber() }));
+    S.prev = S.played;
+    S.phase = 'end'; S.sign = null; S.port = null; S.portOut = null; S.quayOut = false; S.docked = false; S.off = null;
     if (sunk) au.sink(); else au.miss();
-    const r = R ? R.record('ng') : 'retry';
     say(msg);
-    ended = r === 'gameover' ? { label: '結果へ', act: () => ctx.finish() } : { label: '積み直す', act: restart };
+    ended = ctx.onNg(() => restart());
+    if (ended.retry) ended.alt = { label: '空から積む', act: () => restart(true) };
     draw();
   }
-  function restart() {
+  // 積み直し：出航したときの積み方に戻す。empty なら空の船から始める
+  function restart(empty = false) {
     au.wood(); ended = null;
-    Object.assign(S, { items: route.items.map(x => [...x]), placed: [], sel: null, phase: 'prep', seg: 0, played: [], log: [], sign: null, fx: null, gate: null, hit: null, port: null, portOut: null, quayOut: false, docked: false });
-    if (base.tutorial) say(tutorialHint()); else say(`<span class="nar">${base.lead}</span>`, null);
+    Object.assign(S, { items: route.items.map(x => [...x]), placed: empty ? [] : S.loadout.map(p => ({ ...p })), sel: null, phase: 'prep', seg: 0, played: [], log: [], sign: null, fx: null, gate: null, hit: null, port: null, portOut: null, quayOut: false, docked: false, off: null });
+    if (S.placed.length) say(`<span class="nar">前の積み方に戻しました。「ひとつ戻す」で、上の荷から下ろせます。薄い線は前回の結果です。${base.tutorial ? '<br>積む順を変えてみましょう。' : ''}</span>`, null);
+    else if (base.tutorial) say(tutorialHint()); else say(`<span class="nar">${base.lead}</span>`, null);
     draw();
   }
 

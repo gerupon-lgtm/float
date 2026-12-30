@@ -6,6 +6,7 @@ import { CELLS, ROWMAX, dropCargo, stackRows, pileClearsBridge, pileExtra } from
 import { keelMark } from './chart-mark.js';
 import { rowsUnderBridge } from '../logic/melody.js';
 import { crankOnce, waitOnce } from '../logic/pump.js';
+import { hitsGuess, GUESS_STEP } from '../logic/guess.js';
 import { hintLevel, shoalText, shallowText, sinkText } from '../content/fail-text.js';
 import { GRAPHICS, cargoArt } from './graphics.js';
 import { melodyArtDefs, melodyShoalArt, melodyBridgeArt, melodyQuayArt, melodyPileTag } from './melody-art.js';
@@ -16,11 +17,11 @@ const CL_NOTE = { 96: 'ド', 93: 'ラ', 91: 'ソ', 88: 'ミ', 86: 'レ', 84: '�
 const CL_TINT = { water: '#c4e1df', oil: '#efdc9c', mercury: '#cfd2d8' };
 const CL_GATE = { shoal: '浅瀬', bridge: '橋', lever: 'レバー', chamber: '入れ替え室' };
 
-// ctx：app.js から渡す道具（show, topbar, wire, audio, run, book, ngText, enter, finish, pick, wait, token, alive, muted）
+// ctx：app.js から渡す道具（show, topbar, wire, audio, run, book, ngText, wait, token, alive, muted, play, onNg, onClear）
 export function classicStage(n, S, ctx) {
   const { audio: au } = ctx;
   const R = ctx.run();
-  const hide = !!R?.hidesDepth && !S.showDepth, grid = !!S.grid;
+  const hideLevel = !!R?.hidesDepth && !S.showDepth, grid = !!S.grid, play = ctx.play(), pos = R ? R.position + 1 : 0;
   // スクリューの面（F-028）：船に水がしみ込み、関門の手前で止まって汲み出す
   const P = S.pump ?? null;
   const st = {
@@ -28,12 +29,17 @@ export function classicStage(n, S, ctx) {
     sign: null, fx: null, said: '', docked: false, floating: !S.cradle, sunk: false, busy: false,
     water: P?.start ?? 0, turns: P?.turns ?? 0, seenW: 0, resume: null
   };
+  // 深さの予想（F-031）：水・油・水銀の面で、入れている間は出航まで深さを伏せる。失敗した後は答えが見えているので聞かない
+  const canGuess = !P && !play.daily;
+  const guessing = () => canGuess && ctx.book.guess && !play.missed;
+  const hide = () => hideLevel || guessing();
+  let touched = false;   // 荷を動かした後は、予想の入り切りを変えられない（深さを見てから予想できないように）
   const hiddenW = SHIP + (S.loaded ? [...st.on].reduce((a, i) => a + S.items[i][0], 0) : 0);
   const weight = () => SHIP + st.water + (grid ? st.placed.reduce((a, p) => a + S.items[p.id][0], 0) : [...st.on].reduce((a, i) => a + S.items[i][0], 0));
   st.seenW = weight();
   // 止まっている間（港・関門の手前）は、ノーマル以上で深さを伏せる
   const stopped = () => st.phase === 'prep' || st.phase === 'pump';
-  const live = () => !hide || !stopped();
+  const live = () => !hide() || !stopped();
   const depthF = () => depthFraction(weight(), st.liq, S.area);
   const dNow = () => depthF().toNumber();
   const hint = () => hintLevel(R?.level.id);
@@ -50,7 +56,7 @@ export function classicStage(n, S, ctx) {
     return lo <= hi ? { lo, hi } : null;
   })();
   const gateLine = g => g.k === 'shoal' ? `浅瀬は${g.d}まで（深いとつかえる）` : g.k === 'bridge' ? `橋は${g.d}以上（浅いと当たる）` : g.k === 'lever' ? `レバーは${g.d}以上（浅いと届かない）` : '';
-  const intro = () => P ? say(`<span class="nar">${S.lead}<br>${P.inflow ? `1回まわすと水${P.per}を汲み出すが、その間に${P.inflow}しみ込む。「待つ」と${P.inflow}しみ込む。` : `1回まわすと、船の中の水が${P.per}減る。`}深さ＝重さ÷（比重×底面積${S.area}）。</span>`, null) : say(`<span class="nar">${S.lead}${band ? `${S.gates.map(gateLine).filter(Boolean).join('、')}。両方を通れるのは<b>深さ${band.lo}〜${band.hi}</b>（緑の帯）。` : ''}<br>深さ＝重さ÷（比重×底面積${S.area}）。船だけの重さ${SHIP}。</span>`, null);
+  const intro = () => P ? say(`<span class="nar">${S.lead}<br>${P.inflow ? `1回まわすと水${P.per}を汲み出すが、その間に${P.inflow}しみ込む。「待つ」と${P.inflow}しみ込む。` : `1回まわすと、船の中の水が${P.per}減る。`}深さ＝重さ÷（比重×底面積${S.area}）。</span>`, null) : say(`<span class="nar">${guessing() ? '<b>予想に挑戦中。出航まで深さを伏せます。</b>' + S.lead.replace('積むたびに深さが見えます。', '') : S.lead}${band ? `${S.gates.map(gateLine).filter(Boolean).join('、')}。両方を通れるのは<b>深さ${band.lo}〜${band.hi}</b>（緑の帯）。` : ''}<br>深さ＝重さ÷（比重×底面積${S.area}）。船だけの重さ${SHIP}。</span>`, null);
 
   // 積み方の面以外の荷は、船の中に2マス幅で並べて見せる（重さの軽い順、1段に3つ）
   const shown = () => grid ? st.placed.map(p => ({ id: p.id, c: p.c, r: p.r, w: S.items[p.id][2], h: S.items[p.id][3] }))
@@ -224,6 +230,26 @@ export function classicStage(n, S, ctx) {
 
   // ---- 画面 ----
   let ended = null;
+  function buttons(prep, stop) {
+    const btn = (id, label, on = true, main = false, more = '') => `<button class="btn${main ? '' : ' sub'}" id="${id}" ${on ? '' : 'disabled'} ${more}>${label}</button>`;
+    const free = stop && !st.busy && !ended, list = [];
+    if (st.asking) return `<div class="row3">${btn('ring', '深さの音', false)}${btn('undo', 'やめる')}${btn('go', '決定', true, true)}</div>`;
+    if (P?.inflow && !ended) list.push(btn('wait', '待つ', free));
+    list.push(btn('ring', '深さの音'));
+    if (ended?.alt) list.push(btn('alt', ended.alt.label));
+    else if (P) list.push(btn('crank', `回す（残り${st.turns}）`, free));
+    else list.push(btn('undo', grid ? 'ひとつ戻す' : '全部下ろす', prep && !st.busy && (grid ? st.placed.length : st.on.size)));
+    if (canGuess && !ended && prep) list.push(btn('guess', guessing() ? '予想中' : '予想する', !st.busy && !touched && !play.missed, false, `aria-pressed="${guessing()}"`));
+    list.push(btn('go', ended ? ended.label : prep ? '出航' : st.phase === 'pump' ? '進む' : '航海中', ended || free, true));
+    return `<div class="row3${list.length > 3 ? ' row4' : ''}">${list.join('')}</div>`;
+  }
+  // 出航の前に、港に着くときの深さを予想する。0.1刻みで、差が0.05以内なら的中
+  const lastLiquid = () => S.gates.reduce((a, g) => (g.k === 'chamber' ? g.to : a), st.liq);
+  function guessPanel() {
+    return `<div class="guess" role="group" aria-label="深さの予想"><p>港に着くとき、<br>深さはいくつ？</p><output id="gval">${st.ask.toFixed(1)}</output>
+      <div class="guess-row"><button class="tiny" id="gdown" aria-label="0.1へらす">−</button><input id="gr" type="range" min="0" max="${HULL}" step="${GUESS_STEP}" value="${st.ask}" aria-label="予想する深さ"><button class="tiny" id="gup" aria-label="0.1ふやす">＋</button></div>
+      <small>着くときの液体は${LIQUIDS[lastLiquid()].n}（比重${LIQUIDS[lastLiquid()].s}）</small></div>`;
+  }
   function draw() {
     const prep = st.phase === 'prep', known = live() && st.floating, d = dNow();
     const used = new Set(st.placed.map(p => p.id));
@@ -231,15 +257,15 @@ export function classicStage(n, S, ctx) {
       ? (used.has(i) ? '' : `<button class="chip ${st.sel === i ? 'on' : ''}" data-i="${i}" ${prep && !st.busy ? '' : 'disabled'}><img src="${cargoArt(it[1])}" alt=""><span class="cargo-info"><span class="cargo-name">${it[1]}</span><b>${it[0]}</b><small>${it[2]}×${it[3]}マス</small></span></button>`)
       : `<button class="chip ${st.on.has(i) ? 'on' : ''}" data-i="${i}" aria-pressed="${st.on.has(i)}" ${prep && !st.busy ? '' : 'disabled'}><img src="${cargoArt(it[1])}" alt=""><span class="cargo-info"><span class="cargo-name">${it[1]}</span><b>${it[0]}</b><small>${st.on.has(i) ? '積んでいる' : '棚にある'}</small></span></button>`).join('');
     const stop = stopped();
-    const sub = R ? `<small class="sub">${R.position + 1}/${R.stageCount}面　<span id="ng">${ctx.ngText()}</span></small>` : '';
-    c.innerHTML = `${ctx.topbar(`${S.name}${sub}`, { pick: R ? null : prep || ended?.act === restart })}
+    const sub = R ? `<small class="sub">${pos}/${R.stageCount}面　<span id="ng">${ctx.ngText()}</span></small>` : '';
+    c.innerHTML = `${ctx.topbar(`${S.name}${sub}`, { pick: R || play.daily ? null : prep || !!ended })}
       <div class="melody-plan">
       <section class="frame chartf" aria-label="航路図">${chartSvg()}</section>
-      <section class="stat mstat" aria-label="船の手がかり">${P ? `<div>船の中の水<strong>${st.water}</strong></div>` : `<div>液体の比重<strong>${LIQUIDS[st.liq].s}</strong></div>`}<div>船全体の重さ<strong>${weight()}</strong></div><div>沈む深さ<strong>${known ? (d > HULL ? '沈没' : depthLabel(d)) : '？'}</strong></div></section>
+      <section class="stat mstat" aria-label="船の手がかり">${P ? `<div>船の中の水<strong>${st.water}</strong></div>` : `<div>液体の比重<strong>${LIQUIDS[st.liq].s}</strong></div>`}<div>船全体の重さ<strong>${weight()}</strong></div><div>沈む深さ<strong>${known ? (d > HULL ? '沈没' : depthLabel(d)) : st.guess != null && prep ? `予想${st.guess}` : '？'}</strong></div></section>
       <div class="say" id="say" role="status" aria-live="polite">${st.said}</div>
       </div><div class="melody-work">
-      <section class="mid${!P && prep ? '' : ' sailing'}" aria-label="船と荷の棚"><div class="frame vessel">${shipSvg()}<span class="tag-key">${P ? '荷の札は重さ。青いのは船に入った水' : `荷の札は重さ${grid ? '' : '。棚の荷を押すと積む／下ろす'}`}</span></div>${P ? '' : prep ? `<div class="mshelf${S.items.length > 5 ? ' many' : ''}" aria-label="荷を選ぶ"><img class="shelf-board" src="${GRAPHICS['cargo-board']}" alt="" aria-hidden="true" draggable="false">${chips || '<p class="empty">荷をすべて<br>積みました</p>'}</div>` : ''}</section>
-      <div class="row3${P?.inflow ? ' row4' : ''}">${P?.inflow ? `<button class="btn sub" id="wait" ${stop && !st.busy && !ended ? '' : 'disabled'}>待つ</button>` : ''}<button class="btn sub" id="ring">深さの音</button>${P ? `<button class="btn sub" id="crank" ${stop && !st.busy && !ended ? '' : 'disabled'}>回す（残り${st.turns}）</button>` : `<button class="btn sub" id="undo" ${prep && !st.busy && (grid ? st.placed.length : st.on.size) ? '' : 'disabled'}>${grid ? 'ひとつ戻す' : '全部下ろす'}</button>`}<button class="btn" id="go" ${ended || (stop && !st.busy) ? '' : 'disabled'}>${ended ? ended.label : prep ? '出航' : st.phase === 'pump' ? '進む' : '航海中'}</button></div></div>`;
+      <section class="mid${!P && prep ? '' : ' sailing'}" aria-label="船と荷の棚"><div class="frame vessel">${shipSvg()}<span class="tag-key">${P ? '荷の札は重さ。青いのは船に入った水' : `荷の札は重さ${grid ? '' : '。棚の荷を押すと積む／下ろす'}`}</span>${st.asking ? guessPanel() : ''}</div>${P ? '' : prep ? `<div class="mshelf${S.items.length > 5 ? ' many' : ''}${grid ? ' sized' : ''}" aria-label="荷を選ぶ"><img class="shelf-board" src="${GRAPHICS['cargo-board']}" alt="" aria-hidden="true" draggable="false">${chips || '<p class="empty">荷をすべて<br>積みました</p>'}</div>` : ''}</section>
+      ${buttons(prep, stop)}</div>`;
     ctx.wire(c); bind(); playFx();
   }
   function bind() {
@@ -263,13 +289,21 @@ export function classicStage(n, S, ctx) {
       svg.onpointercancel = () => { down = false; gh().innerHTML = ''; };
       svg.onpointerleave = e => { if (e.pointerType === 'mouse' && !down) gh().innerHTML = ''; };
     }
-    if (P) { $('#crank').onclick = crank; if (P.inflow) $('#wait').onclick = waitTurn; } else $('#undo').onclick = undo;
+    const on = (q, f) => { const e = $(q); if (e) e.onclick = f; };
+    on('#crank', crank); on('#wait', waitTurn); on('#undo', st.asking ? stopAsking : undo);
+    on('#alt', () => ended?.alt?.act());
+    on('#guess', () => { au.unlock(); au.tap(); ctx.book.setGuess(!ctx.book.guess); intro(); draw(); });
+    if (st.asking) {
+      const set = v => { st.ask = Math.round(Math.max(0, Math.min(HULL, v)) * 10) / 10; $('#gval').textContent = st.ask.toFixed(1); $('#gr').value = st.ask; };
+      $('#gr').oninput = e => set(+e.target.value);
+      on('#gdown', () => { au.tap(); set(st.ask - GUESS_STEP); }); on('#gup', () => { au.tap(); set(st.ask + GUESS_STEP); });
+    }
     $('#ring').onclick = () => {
       au.unlock();
       if (st.floating && live()) au.depthBell(dNow());
       else { au.tap(); say('船が出ると、沈んだ深さの音が鳴ります。'); }
     };
-    $('#go').onclick = () => (ended ? ended.act() : st.busy ? null : st.phase === 'prep' ? depart() : st.phase === 'pump' ? st.resume?.() : null);
+    $('#go').onclick = () => (ended ? ended.act() : st.asking ? decide() : st.busy ? null : st.phase === 'prep' ? depart() : st.phase === 'pump' ? st.resume?.() : null);
   }
 
   // ---- 動き ----
@@ -325,6 +359,7 @@ export function classicStage(n, S, ctx) {
   }
   // 荷を変えたあと：深さが見えるなら音を鳴らす。沈むほど重ければ、その場で沈む（以前と同じ）
   function changed(delay) {
+    touched = true;
     draw();
     if (!(live() && st.floating)) return;
     const d = dNow();
@@ -335,15 +370,19 @@ export function classicStage(n, S, ctx) {
     }, delay);
   }
 
+  function stopAsking() { au.tap(); st.asking = st.busy = false; draw(); }
+  function decide() { st.guess = st.ask; st.asking = st.busy = false; depart(); }
+
   // ---- 航海 ----
   const wait = ms => ctx.wait(ms);
   const atCol = async (i, ms = 500) => { st.col = i; draw(); await wait(ms); };
   async function depart() {
     if (grid && st.placed.length < S.items.length) { say('荷はすべて積みましょう。'); return; }
+    if (guessing() && st.guess == null) { au.unlock(); au.tap(); st.asking = st.busy = true; st.sel = null; st.ask ??= 2.5; draw(); return; }
     au.unlock(); st.busy = true;
     const before = bottomY(); st.phase = 'sail'; st.sel = null;
     if (!st.floating) { st.floating = true; st.fx = { shift: before - bottomY() }; draw(); await wait(700); }
-    else { st.fx = { shift: before - bottomY() }; draw(); await wait(hide ? 600 : 300); }
+    else { st.fx = { shift: before - bottomY() }; draw(); await wait(hide() ? 600 : 300); }
     if (!alive()) return;
     au.depthBell(dNow());
     if (isSunk(weight(), st.liq, S.area)) return sinkNow();
@@ -368,7 +407,7 @@ export function classicStage(n, S, ctx) {
         say(`${CL_GATE[g.k]}（${g.d}${g.k === 'shoal' ? 'まで' : '以上'}）の手前で止まった。${P.inflow ? 'スクリューを回すか、待つか、' : 'スクリューを回すか、'}このまま進むか。`); draw();
         await new Promise(res => { st.resume = res; }); st.resume = null; if (!alive()) return;
         const b = bottomY(); st.phase = 'sail'; st.busy = true; st.approach = false; st.fx = { shift: b - bottomY() }; draw();
-        if (hide) au.depthBell(dNow()); await wait(hide ? 700 : 250); if (!alive()) return;
+        if (hide()) au.depthBell(dNow()); await wait(hide() ? 700 : 250); if (!alive()) return;
       }
       st.gate = g; st.gateShift = null;
       const d = depthF(), vw = VW(), near = P ? 0 : null;   // スクリューの面は、関門がすぐ前にある所から動く
@@ -402,9 +441,8 @@ export function classicStage(n, S, ctx) {
   function fail(msg) { au.miss(); end(msg); }
   function end(msg) {
     st.phase = 'end'; st.busy = false; st.sel = null;
-    const r = R ? R.record('ng') : 'retry';
     say(msg);
-    ended = r === 'gameover' ? { label: '結果へ', act: () => ctx.finish() } : { label: '積み直す', act: restart };
+    ended = ctx.onNg(restart);
     if (st.sunk) st.fx = { sink: true };
     draw();
   }
@@ -413,16 +451,16 @@ export function classicStage(n, S, ctx) {
     au.wood(); ended = null;
     Object.assign(st, { water: P?.start ?? 0, turns: P?.turns ?? 0, resume: null, approach: false });
     st.seenW = weight();
-    Object.assign(st, { liq: S.pre ?? S.start, phase: 'prep', col: 0, gate: null, gateShift: null, hit: null, sign: null, fx: null, docked: false, floating: !S.cradle, sunk: false, busy: false, sel: null });
+    Object.assign(st, { liq: S.pre ?? S.start, phase: 'prep', col: 0, gate: null, gateShift: null, hit: null, sign: null, fx: null, docked: false, floating: !S.cradle, sunk: false, busy: false, sel: null, guess: null, asking: false });
     intro(); draw();
   }
   function win() {
     au.jingle(); st.phase = 'end';
-    say(`<span class="eu">エウレカ！</span> ${S.winner}<br><span class="nar">重さ${weight()}、深さ${depthLabel(dNow())}で到着。</span>`);
-    if (R) {
-      const r = R.record('clear'); ctx.book.recordBest(R.bestKey, R.cleared);
-      ended = { label: r === 'complete' ? '結果へ' : '次の面へ', act: () => { au.wood(); ctx.outro(S.outro, () => (r === 'complete' ? ctx.finish() : ctx.enter(R.position))); } };
-    } else ended = { label: '面を選ぶ', act: () => { au.wood(); ctx.outro(S.outro, ctx.pick); } };
+    const guessed = st.guess != null, hit = guessed && hitsGuess(depthF(), st.guess);
+    const r = ctx.onClear({ guess: hit });
+    ended = r;
+    const guessText = !guessed ? '' : hit ? `<b>予想${st.guess.toFixed(1)}、的中！</b>` : `予想は${st.guess.toFixed(1)}だった。`;
+    say(`<span class="eu">エウレカ！</span> ${r.badge}${guessText}${S.winner}<br><span class="nar">重さ${weight()}、深さ${depthLabel(dNow())}で到着。</span>`);
     draw();
     const f = $('.chartf'); f.style.position = 'relative'; f.insertAdjacentHTML('beforeend', '<div class="stamp">エウレカ！</div>');
   }

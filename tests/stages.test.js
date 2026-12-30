@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STAGES } from '../src/content/stages.js';
 import { CHALLENGES } from '../src/content/challenges.js';
-import { isSolvable, problemOf } from '../src/logic/stage-check.js';
+import { signatureOf } from '../src/logic/generate.js';
+import { isSolvable, problemOf, luckOf } from '../src/logic/stage-check.js';
 import { melodySolvable, placementStats, answerIds } from '../src/logic/melody.js';
 
 for (const s of STAGES) {
@@ -24,7 +25,8 @@ for (const s of STAGES) {
   test(`${s.name}の問題はすべて検査に合格する（C-03）`, () => {
     const list = CHALLENGES[s.id];
     assert.ok(list.length >= 4, `${list.length}問しか作れない`);
-    assert.equal(new Set(list.map(q => JSON.stringify(q))).size, list.length);
+    assert.equal(new Set(list.map(signatureOf)).size, list.length, '棚の順番だけが違う、同じお題がある');
+    if (s.maxLuck) for (const q of list) assert.ok(luckOf({ ...s, ...q }) <= s.maxLuck, '考えなくても通れる');
     for (const q of list) assert.equal(problemOf({ ...s, ...q }), null);
   });
 }

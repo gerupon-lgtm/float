@@ -29,6 +29,13 @@ export class ContinuousRun {
   get left() { return this.level.limit === null ? null : Math.max(0, this.level.limit - this.ng); }
   // 制限のあるレベルでは、出航まで深さを見せない
   get hidesDepth() { return this.level.limit !== null; }
+  // 途中からの再開（F-029）。閉じたときの面・NGの数から始める
+  resume(saved) {
+    if (!saved || !(saved.position >= 0 && saved.position < this.stageCount)) return this;
+    this.position = this.cleared = saved.position;
+    this.ng = Math.max(0, saved.ng | 0);
+    return this;
+  }
   // outcome は 'ng' か 'clear'。次にすることを返す：retry、gameover、next、complete
   record(outcome) {
     if (this.over || this.complete) throw new Error('この連続プレイは終わっています。');
@@ -44,14 +51,17 @@ export class ContinuousRun {
   }
 }
 
+const plain = v => (v && typeof v === 'object' && !Array.isArray(v) ? { ...v } : {});
+
 // 記録：章×レベルごとの最高（クリアした面数）と、見た紙芝居。鍵は ContinuousRun.bestKey。保存できない端末でも遊べるよう、失敗は無視する
 export class ModeBook {
   constructor(storage) {
     this.storage = storage;
-    this.data = { best: {}, seen: {} };
+    // marks：面ごとの印（c クリア、f 一発、g 予想）、songs：面ごとに集めた歌、saves：連続プレイの途中、daily：今日の航路、guess：予想の入り切り
+    this.data = { best: {}, seen: {}, marks: {}, songs: {}, saves: {}, daily: {}, guess: false };
     try {
       const saved = JSON.parse(storage?.getItem(MODES_KEY) || 'null');
-      if (saved && typeof saved === 'object') this.data = { best: { ...(saved.best ?? {}) }, seen: { ...(saved.seen ?? {}) } };
+      if (saved && typeof saved === 'object') this.data = { best: plain(saved.best), seen: plain(saved.seen), marks: plain(saved.marks), songs: plain(saved.songs), saves: plain(saved.saves), daily: plain(saved.daily), guess: !!saved.guess };
     } catch { /* 読めないときは記録なしの扱い */ }
   }
   #save() { try { this.storage?.setItem(MODES_KEY, JSON.stringify(this.data)); return true; } catch { return false; } }
@@ -65,4 +75,33 @@ export class ModeBook {
   }
   seen(id) { return !!this.data.seen[id]; }
   markSeen(id) { this.data.seen[id] = 1; this.#save(); }
+  // 面の印。一度付いた印は消さない。新しく付いた印の名前を返す
+  marks(stageId) { return this.data.marks[stageId] ?? {}; }
+  addMarks(stageId, marks) {
+    const now = this.marks(stageId), added = Object.keys(marks).filter(k => marks[k] && !now[k]);
+    if (added.length) { this.data.marks[stageId] = { ...now, ...Object.fromEntries(added.map(k => [k, 1])) }; this.#save(); }
+    return added;
+  }
+  // 歌：お題の並び（深さ×2）を文字にして持つ。お題の番号は作り直すと変わるため使わない
+  songs(stageId) { return this.data.songs[stageId] ?? []; }
+  addSong(stageId, target) {
+    const key = target.join(','), list = this.songs(stageId);
+    if (list.includes(key)) return false;
+    this.data.songs[stageId] = [...list, key]; this.#save();
+    return true;
+  }
+  // 連続プレイの途中。鍵は ContinuousRun.bestKey
+  saved(key) { return this.data.saves[key] ?? null; }
+  saveRun(key, state) { this.data.saves[key] = state; this.#save(); }
+  dropRun(key) { delete this.data.saves[key]; this.#save(); }
+  // 今日の航路：最初の1回の結果（first）は書き換えない
+  dailyOf(day) { return this.data.daily[day] ?? null; }
+  recordDaily(day, outcome) {
+    const now = this.dailyOf(day);
+    this.data.daily[day] = { first: now?.first ?? outcome, done: !!now?.done || outcome === 'clear' };
+    this.#save();
+  }
+  dailyTotals() { const all = Object.values(this.data.daily); return { days: all.length, first: all.filter(d => d.first === 'clear').length }; }
+  get guess() { return this.data.guess; }
+  setGuess(on) { this.data.guess = !!on; this.#save(); }
 }

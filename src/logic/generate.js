@@ -1,7 +1,7 @@
 // 問題の生成（要件7章）。面の配置は固定し、数字だけを変える。結果は src/content/challenges.js に保存する。
 import { AREA, SHIP, depthOf, depthFraction, isSunk, cellWeight } from './physics.js';
 import { Fraction } from './fraction.js';
-import { problemOf, selections, minRows, totalWeight } from './stage-check.js';
+import { problemOf, selections, minRows, totalWeight, luckOf } from './stage-check.js';
 import { pumpPlans, pumpRun, lazyPlan, greedyPlan, turnsOf } from './pump.js';
 
 const random = seed => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
@@ -12,14 +12,17 @@ const NAMES = { 5: '木箱', 7: '麦袋', 8: '壺', 10: '石', 12: '鉄', 15: '�
 const WEIGHTS = Object.keys(NAMES).map(Number);
 export const SHAPES = [
   [8, '木箱', 2, 2, '#e7b76a'], [6, '木の板', 3, 1, '#d9a65c'], [8, '壺', 1, 2, '#c9744a'],
-  [10, '石', 1, 1, '#8c8f96'], [20, '石', 2, 1, '#8c8f96'], [4, '木の板', 2, 1, '#d9a65c']
+  [10, '石', 1, 1, '#8c8f96'], [20, '石', 2, 1, '#8c8f96'], [4, '木の板', 2, 1, '#d9a65c'],
+  [4, '木の板', 1, 2, '#d9a65c'], [20, '石', 1, 2, '#8c8f96']   // 立てた板と縦長の石（v0.10.0）
 ];
 
 const cell = m => cellWeight(m);
 export const HEAVY_SHAPES = [
   [cell('gold'), '金', 1, 1, '#efb32a'], [cell('gold') * 2, '金の棒', 2, 1, '#efb32a'], [cell('lead'), '鉛', 1, 1, '#59616e'],
   [cell('iron'), '鉄', 1, 1, '#7a6f66'], [cell('iron') * 2, '鉄の棒', 2, 1, '#7a6f66'], [cell('iron') * 4, '鉄箱', 2, 2, '#7a6f66'],
-  [cell('stone'), '石', 1, 1, '#8c8f96']
+  [cell('stone'), '石', 1, 1, '#8c8f96'],
+  // 立てた棒と、平たい板（v0.10.0）。形の種類を増やし、中身の違うお題を8つ作れるようにする
+  [cell('gold') * 2, '金の棒', 1, 2, '#efb32a'], [cell('iron') * 2, '鉄の棒', 1, 2, '#7a6f66'], [cell('iron') * 3, '鉄の板', 3, 1, '#7a6f66']
 ];
 
 function chooseItems(r) {
@@ -53,6 +56,9 @@ function routeQuestion(stage, r) {
   return { area: AREA, items, gates, ...(stage.loaded ? { on: items.map((_, i) => i) } : {}) };
 }
 
+// 中身が同じお題かを見分ける文字。棚に並ぶ順番だけが違うものは、同じお題とみなす（v0.10.0）
+export const signatureOf = q => JSON.stringify([q.area, (q.items ?? []).map(it => it.join('/')).sort(), q.gates, q.pump ?? null]);
+
 export function pickProblems(stage, { count = 8, seed = 1, tries = 40000 } = {}) {
   const r = random(seed), out = [], keys = new Set(), used = new Map();
   // 積み方の面は、関門の数字が同じお題ばかりにならないよう、同じ数字は3問までにする（足りなければ緩める）
@@ -60,9 +66,10 @@ export function pickProblems(stage, { count = 8, seed = 1, tries = 40000 } = {})
   for (let i = 0; i < tries && out.length < count; i++) {
     const q = stage.pumpQ ? pumpQuestion(stage, r) : stage.grid ? gridQuestion(stage, r) : stage.route ? routeQuestion(stage, r) : selectQuestion(stage, r);
     if (!q) continue;
-    const key = JSON.stringify(q);
+    const key = signatureOf(q);
     if (keys.has(key)) continue;
     if (problemOf({ ...stage, ...q })) continue;
+    if (stage.maxLuck && luckOf({ ...stage, ...q }) > stage.maxLuck) continue;
     if (!stage.grid && !stage.pumpQ && selections({ ...stage, ...q }).length > stage.maxAnswers) continue;
     const gk = JSON.stringify(q.gates);
     if ((used.get(gk) ?? 0) >= (i < tries / 2 ? cap : Infinity)) continue;

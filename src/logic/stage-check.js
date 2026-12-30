@@ -77,3 +77,18 @@ export function problemOf(stage) {
   if (!stage.noScale && !sols.some(s => onScale(depthFraction(totalWeight(stage.items, s), finalLiquid(stage), stage.area ?? AREA)))) return '音階に乗る答えがない';
   return null;
 }
+
+// 積み方の面：でたらめに積んで通れる割合。考えなくても通れるお題をはねるために使う（乱数の種は固定で、いつも同じ値になる）
+export function luckOf(stage, tries = 400) {
+  let seed = 1;
+  const r = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const all = stage.items.map((_, i) => i), w = totalWeight(stage.items, all);
+  let ok = 0;
+  for (let t = 0; t < tries; t++) {
+    const order = [...all], placed = [];
+    for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [order[i], order[j]] = [order[j], order[i]]; }
+    const full = order.every(id => { const p = dropCargo(placed, stage.items, id, Math.floor(r() * (CELLS - stage.items[id][2] + 1))); if (p) placed.push(p); return p; });
+    if (full && runRoute(stage, w, stackRows(placed, stage.items))) ok++;
+  }
+  return ok / tries;
+}

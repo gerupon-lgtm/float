@@ -357,3 +357,54 @@ button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 /* 長い面の名前でも画面が横に広がらないよう、見出しの行を縮められるようにする */
 .melody-layout>*,.melody-layout .top,.melody-plan,.melody-work{min-width:0}
 .melody-layout .top b{flex:1 1 0}
+
+/* ---- v0.10.0：選択プレイの章と印、今日の航路、歌の航海日誌、深さの予想 ---- */
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;flex:none}
+.tab{border:2.5px solid var(--ink);border-radius:8px 8px 3px 3px;background:#eadfc4;color:var(--ink);font:400 12px/1.3 var(--disp);min-height:48px;padding:3px 2px;cursor:pointer}
+.tab[aria-selected="true"]{background:var(--yellow);box-shadow:inset 0 -4px 0 var(--red)}
+.legend{margin:0;font-size:12px;line-height:1.6;color:#4a5260;text-align:center;flex:none}
+.legend span{white-space:nowrap}
+.stage-menu>.list.stage-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+.stage-grid .btn{font-size:16px;line-height:1.3;min-height:64px;padding:4px 6px}
+.stage-grid small{display:flex;justify-content:space-between;align-items:center;gap:4px;font:700 11.5px/1.5 var(--body);min-height:18px;white-space:nowrap}
+.marks i{font-style:normal;margin-left:4px}
+.m-ok{color:var(--good)}.m-first,.week .first{color:var(--red)}.m-hit{color:#1c6f97}.m-song{color:#5f3b1c}
+.badge{display:inline-block;border:2px solid var(--red);border-radius:12px;color:var(--red);background:#fffaf0;font-size:11.5px;line-height:1.5;padding:0 7px;margin-right:4px}
+.daily-card{border:3px solid var(--ink);border-radius:12px;background:#dcefe9;text-align:center;padding:16px 12px;flex:none}
+.daily-card b{display:block;font:400 26px/1.4 var(--disp)}.daily-card p{margin:6px 0 0}
+.week{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;font-size:20px;flex:none}
+.week li{border:2px solid var(--ink);border-radius:7px;background:#fffaf0;line-height:1.4;padding:2px 0}
+.week small{display:block;font-size:11px;color:#4a5260}.week .ok{color:var(--good)}.week .ng{color:#71291e}
+.card.song-menu{overflow:hidden}
+.song-view{flex:none;background:#fffaf0;border:2.5px solid var(--ink);border-radius:10px;padding:6px 12px;text-align:center;height:138px;font-size:14px;line-height:1.5;overflow:hidden}
+.song-view p{margin:0}.song-view b{font:700 28px/2 var(--latin)}.song-view svg{display:block;width:100%;height:76px}
+.song-list{overflow-y:auto;min-height:0;flex:1}
+.song-list section{padding:6px 0 9px;border-bottom:1.5px dashed #c6b695}
+.song-list h2{margin:0 0 4px;font:400 16px/1.4 var(--disp);display:flex;justify-content:space-between}.song-list small{font:700 13px/1.6 var(--latin)}
+.song-row{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+.song{border:2px solid var(--ink);border-radius:7px;background:#fffaf0;color:var(--ink);font:700 16px/1 var(--latin);min-height:40px;padding:0;cursor:pointer}
+.song:disabled{opacity:.4;border-style:dashed}.song.on{background:var(--yellow)}
+.melody-layout .vessel{position:relative}
+.guess{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;background:rgba(255,250,240,.94);text-align:center;padding:6px 12px;font-size:14px;line-height:1.4}
+.guess p{margin:0;font:400 17px/1.4 var(--disp)}.guess output{font:700 40px/1.1 var(--latin);color:var(--red);font-variant-numeric:tabular-nums}
+.guess small{font-size:12px}
+.guess-row{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;align-items:center;width:100%;max-width:340px}
+.guess-row .tiny{min-height:44px;font-size:22px;padding:0;background:#fffaf0}.guess-row input{width:100%;min-width:0;accent-color:var(--red);height:44px}
+.row3 [aria-pressed="true"]{background:var(--ink);color:#fffaf0}
+@media (orientation:portrait) and (max-height:700px){.stage-grid .btn{min-height:56px;font-size:15px}.cover .btn{min-height:46px;font-size:18px;padding-block:5px}}
+@media (orientation:landscape){
+  .stage-menu>.list.stage-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .tab{font-size:16px}.legend{font-size:13px}
+  .stage-grid .btn{font-size:18px}
+  .daily-menu>*:not(.top){width:100%;max-width:560px;align-self:center}
+  .song-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 28px;align-content:start}
+}
+@media (orientation:landscape) and (max-height:560px){
+  .stage-menu>.list.stage-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}.stage-grid .btn{font-size:14px;min-height:46px}
+  .tab{min-height:36px;font-size:13px}.daily-card{padding:6px}.song-view{height:104px}.song-view svg{height:52px}
+  .title-menu .row{gap:5px}
+}
+/* 積み方の面は、荷が多くても形（幅×高さ）を見せる。横の棒と立てた棒は、名前と重さが同じため */
+.classic-layout .mshelf.many.sized .chip small{display:block;font-size:10.5px;line-height:1.2;margin-top:2px;text-align:right}
+@media (max-width:390px){.tab{font-size:10.5px;padding-inline:0}}
+@media (orientation:portrait) and (max-height:700px){.cover .btn{min-height:42px}.cover{gap:6px}}
